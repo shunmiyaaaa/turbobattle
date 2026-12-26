@@ -162,10 +162,27 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
   const chance = (p) => rng() < p
   const pick = (arr) => arr[Math.floor(rng() * arr.length)]
   let turn = 1
+  // UI snapshots only. Reuse the already rolled initiative, never draw extra RNG for previews.
+  let initiative = []
+  const snapshot = () => ({
+    initiative,
+    states: all.map((x) => ({
+      element: x.element,
+      dragon: !!x.dragon,
+      poison: x.poison,
+      stun: x.stun,
+      guard: x.guard,
+      curseUntil: x.curse,
+      silenceUntil: x.silence,
+      fear: x.fear,
+      waitSkill: x.cooldown['特技'] === turn + 1,
+      waitMagic: x.cooldown['魔法'] === turn + 1 || x.silence > turn,
+    })),
+  })
   const ended = () => !sides[0].some(live) || !sides[1].some(live) || frames.length >= frameLimit - 1
   const log = (a, b, text) => {
     if (frames.length < frameLimit - 1)
-      frames.push({ actor: a.i, target: b.i, hp: all.map((x) => x.life), text, turn })
+      frames.push({ actor: a.i, target: b.i, hp: all.map((x) => x.life), text, turn, ...snapshot() })
   }
   const boost = (x, n) => {
     x.power = clamp(x.power + n, x.has('限界突破') ? 6 : 3)
@@ -279,8 +296,7 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
         return log(b, b, '守護神　味方全員を回復')
       }
     }
-    const dodge =
-      clamp(0.04 + ((speed(b) - speed(a)) * 0.12) / (speed(a) + 1), 0.22) + (b.has('回避術') ? 0.15 : 0)
+    const dodge = clamp(0.04 + ((speed(b) - speed(a)) * 0.12) / (speed(a) + 1), 0.22) + (b.has('回避術') ? 0.15 : 0)
     if ((magic || skill) && !a.has('必中') && chance(dodge)) {
       if (consume(b, '刹那', 3)) b.spd *= 1.3
       return log(a, b, '回避！')
@@ -511,6 +527,7 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
     if (x.has('虹の祝福') && new Set(own.map((y) => y.element)).size === 3) own.forEach((y) => boost(y, 0.2))
   }
   for (; turn <= turnLimit; turn++) {
+    initiative = []
     for (const x of all) {
       x.guard = !x.team && commands[turn - 1]?.[x.i] === '防御' && !x.stun
     }
@@ -551,6 +568,7 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       }
     }
     const order = ordered()
+    initiative = order.map((x) => x.i)
     if (turn === 1) for (const x of order) if (x.has('神速')) act(x, '神速')
     for (const x of order) act(x)
     if (ended()) break
@@ -565,6 +583,7 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       actor,
       target: actor,
       hp: all.map((x) => x.life),
+      ...snapshot(),
       turn,
       text: diff ? '判定　残りHPの割合で決着' : '判定　同率のため抽選',
     })

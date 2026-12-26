@@ -1,0 +1,104 @@
+.fate-face {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 40%, #7c6174, #2e2338 80%);
+  contain: paint;
+}
+.fate-face > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  fate-actor[data-motion] {
+    transform-origin: 50% 98%;
+    animation: fate-breathe var(--actor-period) ease-in-out var(--actor-phase) infinite paused;
+  }
+  fate-actor[data-motion='hover'] {
+    animation-name: fate-hover;
+  }
+  fate-actor[data-motion='bounce'] {
+    animation-name: fate-bounce;
+  }
+  fate-actor[data-motion][data-visible] {
+    animation-play-state: running;
+  }
+  .dead fate-actor[data-motion] {
+    animation-play-state: paused;
+  }
+  .attack fate-actor > :is(canvas, img) {
+    transform-origin: 50% 90%;
+    animation: fate-strike 385ms cubic-bezier(0.3, 0.1, 0.24, 1) both;
+  }
+  .hurt fate-actor > :is(canvas, img) {
+    transform-origin: 50% 88%;
+    animation: fate-impact 330ms ease-out both;
+  }
+}
+@keyframes fate-breathe {
+  0%,
+  100% {
+    transform: scaleY(0.986) rotate(-0.4deg);
+  }
+  52% {
+    transform: scaleY(1.006) rotate(0.35deg);
+  }
+}
+@keyframes fate-hover {
+  0%,
+  100% {
+    transform: translateY(0.5%) rotate(-0.5deg);
+  }
+  54% {
+    transform: translateY(-2.5%) rotate(0.5deg);
+  }
+}
+@keyframes fate-bounce {
+  0%,
+  100% {
+    transform: scale(1.04, 0.93);
+  }
+  51% {
+    transform: scale(0.96, 1.025);
+  }
+}
+@keyframes fate-strike {
+  0%,
+  100% {
+    transform: none;
+  }
+  21% {
+    transform: rotate(-4deg) scaleY(0.94);
+  }
+  49% {
+    transform: rotate(4deg) scaleY(1.04);
+  }
+  76% {
+    transform: rotate(-1deg);
+  }
+}
+@keyframes fate-impact {
+  0%,
+  100% {
+    transform: none;
+  }
+  17% {
+    transform: rotate(5deg) scale(0.98, 0.92);
+  }
+  43% {
+    transform: rotate(-3deg);
+  }
+  70% {
+    transform: rotate(0.8deg);
+  }
+}

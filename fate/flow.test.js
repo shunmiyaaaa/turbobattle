@@ -7,8 +7,9 @@ const { window: w } = new JSDOM(readFileSync(new URL('./public/index.html', impo
   url: 'https://localhost',
 })
 Object.assign(globalThis, {
-  matchMedia: () => ({ matches: true }),
+  matchMedia: () => ({ matches: true, addEventListener() {} }),
   IntersectionObserver: class {
+    observe() {}
     unobserve() {}
   },
   setInterval: () => 0,
@@ -35,7 +36,7 @@ const buttons = () =>
     ...document.querySelectorAll(document.querySelector('dialog').open ? 'dialog button' : '#stage button'),
   ].filter((b) => !b.disabled)
 async function click(label) {
-  let target = typeof label === 'string' ? buttons().find((b) => b.textContent === label) : label
+  let target = typeof label === 'string' ? buttons().find((b) => b.textContent.trim() === label) : label
   assert.ok(target, JSON.stringify([label, buttons().map((b) => b.textContent)]))
   await document.onclick({ target })
   assert.equal(document.querySelector('aside').textContent, '')
@@ -62,10 +63,10 @@ test('title → 35 scenes → CPU → record → create room → leave', async (
         await click('スキップ')
         break
       case 'event':
-        await click(buttons()[1])
+        await click(document.querySelector('.choice:not(:disabled)'))
         break
       case 'draw':
-        await click('通常召喚 ・ 無料')
+        await click('通常召喚無料')
         break
       case 'awake':
         await click('修行 ・ 全員 +6%')
