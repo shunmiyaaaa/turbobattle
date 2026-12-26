@@ -1,3 +1,6 @@
+import { challenge, beginTrial } from './growth.js'
+import { train } from './training.js'
+import { advice } from './advice.js'
 import { entrance, reveal, clearShow, combatEffect } from './rush.js'
 import {
   start,
@@ -80,8 +83,7 @@ function duck(value) {
   audio.volume = value ? 0.06 : 0.34
   if (!value) for (const se of effects.values()) se.pause()
 }
-let change = '',
-  lastInput = 0,
+let lastInput = 0,
   lastButton,
   actions = [],
   msg
@@ -148,7 +150,14 @@ document.onclick = async (e) => {
     typeof actions[b.dataset.do] !== 'function'
   )
     return
-  if (e.detail > 1 && performance.now() - lastInput < 260 && b !== lastButton && b.closest('dialog') && b.matches('.gold,.danger')) return
+  if (
+    e.detail > 1 &&
+    performance.now() - lastInput < 260 &&
+    b !== lastButton &&
+    b.closest('dialog') &&
+    b.matches('.gold,.danger')
+  )
+    return
   lastButton = b
   lastInput = performance.now()
   try {
@@ -168,11 +177,17 @@ const describe = (u) =>
       u.element +
       '</h3>' +
       sub((u.forms || []).join(' / ')) +
-      '<div class="stat-grid">' +
-      Object.entries(stats)
-        .map(([k, v]) => '<div>' + v + '<b>' + u[k] + '</b></div>')
-        .join('') +
-      '</div>特技 ' +
+      (u.origin
+        ? '<div class="since">加入時からの変化' +
+          (u.training ? '　集中鍛錬 ' + u.training + '回成功' : '') +
+          '</div>' +
+          growthGrid(u, u.origin)
+        : '<div class="stat-grid">' +
+          Object.entries(stats)
+            .map(([k, v]) => '<div>' + v + '<b>' + u[k] + '</b></div>')
+            .join('') +
+          '</div>') +
+      '特技 ' +
       u.move +
       '　魔法 ' +
       u.spell +
@@ -197,7 +212,6 @@ function home() {
   manual = []
   order = null
   selection = []
-  change = ''
   s = room = deadline = foe = null
   lab = false
   music('title')
@@ -220,15 +234,23 @@ function guide() {
   modal(
     '遊び方',
     stack([
-      '<p>七体の候補から三体を選び、全五章、35場面の旅へ。最後に育てた三傑で決戦に挑みます。</p>',
+      '<p>七体から三体を選び、全五章35場面で育てた三傑で決戦へ。</p>',
       box(
-        '下の顔ぶれから育成する一体を選んでから、行動を決めましょう。旅先での選択や討伐の記憶が、後の出会いや覚醒に影響します。',
+        '下の顔を押して育成する仲間を選びます。選択や討伐で次の出会いや覚醒が変わります。',
       ),
       box(
         '火は風に、風は水に、水は火に有利。光と闇は互いに弱点です。特技と魔法は一度使うと次のターンは休み。戦闘後は全回復。敗北でも旅は続きます。',
       ),
       box(
-        '20分モードは時間切れで残りの選択を自動決定。対戦ルームは全員が同時に育成を開始し、編成が揃うと決戦を公開します。',
+        '20分モードは時間切れで自動育成。対戦は同時に開始し、全員の育成後に決戦を公開します。',
+      ),
+      button('集中鍛錬の遊び方', () =>
+        modal(
+          '集中鍛錬',
+          box(
+            '一人プレイでは能力獲得後に「集中鍛錬」を選べます。剣・盾・魔法書が光る順を覚えて同じ順にタップ。3問目まで正解すると最大の強化を得ます。間違えても成功した分は残ります。',
+          ) + button('遊び方へ', guide),
+        ),
       ),
       button('開発ラボ', laboratory),
     ]),
@@ -243,7 +265,7 @@ function solo() {
         ? gold('続きから', () => {
             ;({ s, deadline, foe } = prev)
             focus = s.focus
-            render()
+            render(false)
           })
         : '',
       prev
@@ -416,6 +438,8 @@ function lineup() {
             u.name +
             '</strong><span class="hp"><i></i>HP ' +
             u.hp +
+            '　能力 ' +
+            u.skills.length +
             '</span>',
           () => {
             if (focus === i) return team([u])
@@ -715,48 +739,226 @@ function plan() {
     '</div>'
   )
 }
-function result(u) {
-  const a = abilities[s.reward]
+const delta = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n)
+function growthGrid(u, from) {
   return (
-    labelHead(
-      s.reward
-        ? a
-          ? '能力獲得'
-          : s.reward === '修行'
-            ? '修行の成果'
-            : '覚醒'
-        : s.note.startsWith('勝利')
-          ? '勝利'
-          : '旅のひと幕',
-    ) +
+    '<div class="diff">' +
+    Object.entries(stats)
+      .map(([k, label]) => {
+        const d = u[k] - from[k]
+        return (
+          '<span class="' +
+          (d < 0 ? 'loss' : d ? 'rise' : '') +
+          '">' +
+          label +
+          '<b>' +
+          u[k] +
+          '</b><em>' +
+          (d ? delta(d) : '—') +
+          '</em></span>'
+        )
+      })
+      .join('') +
+    '</div>'
+  )
+}
+function recap(index) {
+  const g = s.growth
+  const u = s.team[index],
+    prev = g.party[index],
+    swap = index === s.focus && g.swapped
+  const effects = Object.entries(g.triggers[index])
+  const missed = prev.fresh.filter((n) => !g.triggers[index][n])
+  const tabs =
+    '<div class="tabs">' +
+    s.team.map((x, i) => button(avatar(x) + x.name, () => recap(i), index === i ? 'on' : '')).join('') +
+    '</div>'
+  modal(
+    '三傑の成長',
+    tabs +
+      stack([
+        swap ? box(prev.name + 'と交代して加入') : box('<b>今回の変化</b>' + growthGrid(u, prev)),
+        g.phase === 'battle'
+          ? box(
+              '<b>この戦いで発動した能力</b>' +
+                (effects.length
+                  ? effects
+                      .map(([name, n]) => '<hr>' + skill(name) + '<b class="times"> ×' + n + '</b>')
+                      .join('')
+                  : '<br>発動の記録なし') +
+                missed
+                  .map(
+                    (n) =>
+                      '<hr><b>' +
+                      n +
+                      ' は今回未発動</b><br>' +
+                      sub(abilities[n].desc) +
+                      '<br>' +
+                      sub(advice(u, n)),
+                  )
+                  .join(''),
+            )
+          : '',
+        u.origin ? box('<b>加入時からの変化</b>' + growthGrid(u, u.origin)) : '',
+        button('能力・技の一覧', () => team(s.team, index)),
+      ]),
+  )
+}
+function training() {
+  if (room || dlg.open) return
+  const active = s
+  const trial = beginTrial(s)
+  if (!trial) return
+  persist()
+  const u = s.team[s.focus],
+    stat = stats[trial.key]
+  train({
+    dialog: dlg,
+    name: u.name,
+    stat,
+    ...trial,
+    fx,
+    onFinish(_, answers) {
+      if (active !== s || (deadline && Date.now() >= deadline) || !trial.complete(answers)) return
+      const { rounds, gain } = s.growth.trial
+      if (gain) {
+        s.log.push(u.name + '　集中鍛錬 ' + rounds + '回成功　' + stat + ' +' + gain)
+        fx(rounds === 3 ? 'jackpot' : 'draw')
+      }
+      render(false)
+    },
+  })
+}
+function result(u) {
+  const g = s.growth
+  const name = g?.skill || (abilities[s.reward] ? s.reward : '')
+  const a = abilities[name],
+    old = g?.party[s.focus]
+  const fight = g?.phase === 'battle'
+  const up = g && s.level > g.level
+  const heading =
+    s.reward === '修行'
+      ? '修行の成果'
+      : s.reward && s.reward !== name
+        ? '覚醒 ・ ' + s.reward
+        : g?.duplicate
+          ? '重複強化'
+          : a
+            ? '能力獲得'
+            : fight
+              ? s.note.startsWith('勝利')
+                ? '勝利'
+                : '敗北'
+              : g?.swapped
+                ? '仲間加入'
+                : '旅のひと幕'
+  const learned = old && !g.swapped && !g.duplicate && a
+  const cost = g?.phase === 'draw' && g.gold > s.gold ? '−' + (g.gold - s.gold) + ' G' : ''
+  const hasDiff = old && !g.swapped && Object.keys(stats).some((k) => u[k] !== old[k])
+  const diffs =
+    (hasDiff ? growthGrid(u, old) : '') +
+    (cost || g?.erased.length
+      ? '<div class="diff changes">' +
+        cost +
+        (g.erased.length ? '　失った能力　' + g.erased.join('、') : '') +
+        '</div>'
+      : '')
+  const trial = !room && challenge(s)
+  const trained = g?.trial
+  const activations = fight
+    ? g.triggers
+        .flatMap((counts, i) =>
+          Object.entries(counts).map(([n, count]) => ({
+            n,
+            count,
+            i,
+            priority: (g.party[i].fresh.includes(n) ? 4 : 0) + (i === s.focus ? 2 : 0),
+          })),
+        )
+        .sort((x, y) => y.priority - x.priority || y.count - x.count)[0]
+    : null
+  const highlight = activations
+    ? s.team[activations.i].name + '　' + activations.n + ' ×' + activations.count
+    : ''
+  const note = g?.phase === 'draw' ? '' : s.note
+  const more = g
+    ? button(
+        (highlight ? icon('sword', 18) + '発動　' + highlight : icon('info', 18) + '三人の成長を見る') +
+          icon('next', 14),
+        () => recap(activations?.i ?? s.focus),
+        'recap',
+      )
+    : ''
+  const extra = g?.awards
+    .slice(0, -1)
+    .map((x) =>
+      button(
+        'さらに ' + x.name + (x.duplicate ? '（重複強化）' : ''),
+        () => modal(x.name, skill(x.name)),
+        'extra-skill',
+      ),
+    )
+    .join('')
+  return (
+    labelHead(heading) +
     portrait(u.id) +
     '<div class="parchment gains"><h3>' +
-    icon(u.element, 20) +
+    icon(u.element, 21) +
     u.name +
-    '</h3>' +
-    (s.reward
-      ? '<h2>' +
-        (a ? '<span class="quality">' + a.rank + '</span>' : '') +
-        s.reward +
+    '<span class="growth-lv">' +
+    (up ? '全員 Lv.' + g.level + ' → ' + s.level : 'Lv.' + s.level) +
+    '</span></h3>' +
+    (a
+      ? '<div class="new-gift"><h2><span class="quality">' +
+        a.rank +
+        '</span>' +
+        name +
         '</h2>' +
-        (a ? '<p>' + a.desc + '</p>' : '')
+        (g?.duplicate
+          ? '<b>習得済みのため、全能力値 +12%</b>'
+          : learned
+            ? '<b>所持能力　' + old.skills.length + ' → ' + u.skills.length + '</b>'
+            : '') +
+        '</div><p>' +
+        a.desc +
+        '</p><div class="tip">' +
+        icon('star', 17) +
+        advice(u, name) +
+        '</div>'
       : '') +
-    '<p>' +
-    s.note +
-    '</p>' +
-    (change ? '<div class="diff">' + change + '</div>' : '') +
+    (extra || '') +
+    (note ? '<p class="outcome">' + note + '</p>' : '') +
+    diffs +
+    more +
+    (trained
+      ? '<div class="trained">' +
+        (trained.gain
+          ? '集中鍛錬　' + trained.rounds + '回成功　' + stats[g.trainingStat] + ' +' + trained.gain
+          : '集中鍛錬　追加強化なし') +
+        '</div>'
+      : '') +
+    '<div class="row advance">' +
+    (trial
+      ? button(
+          '<b>集中鍛錬</b><small>' +
+            stats[trial.key] +
+            ' ' +
+            trial.values[0] +
+            ' → 最大 ' +
+            trial.values[3] +
+            '</small>',
+          training,
+          'practice',
+        )
+      : '') +
     gold('次へ', () => step()) +
-    '</div>'
+    '</div></div>'
   )
 }
 async function step(n, extra = {}) {
   const debut = s.phase === 'pick'
-  const before = s.team[focus],
-    beforeSkills = before?.skills.slice() || [],
-    cost = s.gold
-  const prev = s.phase
-  const label = prev === 'event' ? events[s.event][3][n][0] : null
-  const snapshot = before ? { ...before } : null
+  const cost = s.gold,
+    prev = s.phase
   const a = { n, f: focus, ...extra }
   if (room)
     try {
@@ -766,21 +968,8 @@ async function step(n, extra = {}) {
       toast('再接続しました。現在の進行を確認してください。')
     }
   else act(s, a)
-  change = ''
-  if (s?.phase === 'result' && snapshot) {
-    const after = s.team[focus]
-    const diff = Object.entries(stats)
-      .map(([k, v]) => {
-        const d = after[k] - snapshot[k]
-        return d ? '<span>' + v + ' ' + (d > 0 ? '+' : '') + d + '</span>' : ''
-      })
-      .join('')
-    const gone = beforeSkills.filter((k) => !after.skills.includes(k))
-    const price = prev === 'draw' && cost > s.gold ? '<span>−' + (cost - s.gold) + ' G</span>' : ''
-    change = price + diff + (gone.length ? '<span>失った能力　' + gone.join('、') + '</span>' : '')
-    if (label && !room) s.log[s.log.length - 1] = label + '　／　' + s.note
-    if (label) fx('hit')
-  }
+  if (prev === 'event') fx('hit')
+  if (s?.phase === 'result') focus = s.focus
   cmd = []
   manual = []
   order = null
@@ -788,7 +977,7 @@ async function step(n, extra = {}) {
   if (cost !== s?.gold) root.querySelector('.wallet')?.classList.add('change-wallet')
   if (debut && s?.i === 0) entrance(s.team, fx)
 }
-function render() {
+function render(showReward = true) {
   if (!s) return lobby()
   if (s.phase === 'done') {
     record()
@@ -821,7 +1010,7 @@ function render() {
     if (p === 'awake') return top + awakening(u)
     return top + plan()
   })
-  if (p === 'result' && s.reward) {
+  if (showReward && p === 'result' && s.reward) {
     const rank = abilities[s.reward]?.rank || (s.reward === '修行' ? 'R' : '覚醒')
     reveal({ id: u.id, name: u.name, rank, reward: s.reward, variant: s.step + focus + s.i }, fx, duck)
   }
@@ -999,9 +1188,31 @@ function updateVitals(f, t, animate, planning = false) {
     }
   })
 }
+function showTriggers(f, t) {
+  // Anchor the effect to the holder, including allies protecting a target.
+  for (let i = 0; i < t.length; i++) {
+    const el = $('#a' + i)
+    el.querySelector('.skill-flare')?.remove()
+    const names = f.triggers.filter((x) => x.i === i).map((x) => x.name)
+    if (!names.length) continue
+    const fresh = i < 3 && t[i].fresh?.findLast((k) => names.includes(k))
+    const name = fresh || names.at(-1)
+    const badge = document.createElement('div')
+    badge.className = 'skill-flare' + (fresh ? ' new-skill' : '')
+    badge.innerHTML =
+      '<small>' +
+      (fresh ? '新技発動' : '発動') +
+      (names.length > 1 ? ' ほか' + (names.length - 1) + '件' : '') +
+      '</small><b>' +
+      name +
+      '</b>'
+    el.append(badge)
+  }
+}
 function frame(f, t, animate = true) {
   if (f.initiative?.length) displayOrder(t, f.turn, f.initiative)
   updateVitals(f, t, animate)
+  showTriggers(f, t)
   for (const node of document.querySelectorAll('.portrait-disc')) {
     const i = Number(node.dataset.seat)
     node.classList.toggle('now', i === f.actor)
@@ -1162,6 +1373,7 @@ function duel(a, b, id, back, title = '最終決戦', flip = false) {
         ...f,
         actor: swap(f.actor),
         target: swap(f.target),
+        triggers: f.triggers.map(({ i, name }) => ({ i: swap(i), name })),
         hp: f.hp.map((_, i) => f.hp[swap(i)]),
         states: f.states.map((_, i) => f.states[swap(i)]),
         initiative: f.initiative.map(swap),
@@ -1186,6 +1398,9 @@ function duel(a, b, id, back, title = '最終決戦', flip = false) {
                 (f.actor === f.target ? '' : ' → ' + all[f.target].name) +
                 '<br>' +
                 f.text +
+                f.triggers
+                  .map(({ i, name }) => '<br><small>' + all[i].name + '　' + name + ' 発動</small>')
+                  .join('') +
                 '</p>',
             )
             .join(''),
@@ -1236,7 +1451,18 @@ function finale() {
                 '勝　Lv.' +
                 s.level +
                 '<br>' +
-                s.team.map((u) => u.name).join('・'),
+                s.team
+                  .map(
+                    (u) =>
+                      '<div class="journey">' +
+                      u.name +
+                      '<b>能力 ' +
+                      u.skills.length +
+                      '個</b><small>' +
+                      (u.origin ? 'HP ' + u.origin.hp + ' → ' + u.hp : 'HP ' + u.hp) +
+                      '</small></div>',
+                  )
+                  .join(''),
             ),
             row([button('編成', () => team(s.team)), button('共有', () => share(s))]),
             gold('もう一周', () => {

@@ -1,8 +1,10 @@
 import { ranks } from './data.js'
 const cuts = ['heroFelica', 'kai', 'darkFelica', 'linea', 'lrFelica', 'alto', 'noah', 'felica', 'mirei']
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-const cutId = (id, index) => (cuts.includes(id) ? id : cuts[index % cuts.length])
-const poster = (id) => (id ? '<img alt="" src="art/cut-' + id + '.webp">' : '<img alt="">')
+const poster = (id) =>
+  cuts.includes(id)
+    ? '<img alt="" src="art/cut-' + id + '.webp">'
+    : '<img class="face-cut" alt="" src="art/face-' + id + '.webp">'
 const MAIN = () => document.querySelector('main')
 let cancel
 export function clearShow() {
@@ -50,7 +52,7 @@ export function reveal({ id, name, rank, reward, variant = 0, demo = false }, fx
   const main = MAIN(),
     stage = main.querySelector('#stage')
   const overlay = document.createElement('section')
-  const cut = cutId(id, variant)
+  const cut = id
   const quick = tier < 2 && !awakening
   const symbol = awakening ? '覚醒' : rank
   overlay.className = 'rush ' + (demo ? 'trial ' : '') + (quick ? 'swift' : '')
@@ -212,7 +214,7 @@ export function combatEffect(f, team, fx, allowCut) {
   const el = document.createElement('div')
   el.className = 'splash'
   const actor = team[f.actor]
-  el.innerHTML = ribbon(cuts.includes(actor.id) ? actor.id : null, word + '!!')
+  el.innerHTML = ribbon(actor.id, word + '!!')
   if (!cuts.includes(actor.id)) {
     el.classList.add('own')
     el.querySelector('img').src = 'art/' + actor.id + '.webp'

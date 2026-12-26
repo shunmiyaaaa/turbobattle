@@ -164,7 +164,14 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
   let turn = 1
   // UI snapshots only. Reuse the already rolled initiative, never draw extra RNG for previews.
   let initiative = []
+  // Collect successful effects at the point they run, including shields and allies.
+  // Drained at the next existing log entry, so playback and RNG stay in sync.
+  const pending = []
+  function trigger(owner, name) {
+    if (!pending.some((t) => t.i === owner.i && t.name === name)) pending.push({ i: owner.i, name })
+  }
   const snapshot = () => ({
+    triggers: pending.splice(0),
     initiative,
     states: all.map((x) => ({
       element: x.element,
@@ -190,12 +197,15 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
   const speed = (x) => x.spd * x.power * (x.has('俊足') ? 1.4 : 1) * (turn === 1 && x.has('奇襲') ? 3 : 1)
   const heal = (x, n) => {
     if (live(x) && x.curse >= turn) return
-    const ratio = sides[x.team].some((y) => live(y) && y.has('聖水')) ? 1.3 : 1
+    const priest = sides[x.team].find((y) => live(y) && y.has('聖水'))
+    if (priest && x.life < x.hp) trigger(priest, '聖水')
+    const ratio = priest ? 1.3 : 1
     x.life = Math.min(x.hp, x.life + minimum(n * ratio))
   }
   function consume(x, k, limit = 1) {
     if (!x.has(k) || x.used[k] >= limit) return false
     x.used[k] = (x.used[k] || 0) + 1
+    trigger(x, k)
     return true
   }
   function acquire(x, k) {
@@ -214,13 +224,19 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
   }
   function bind(x, effects) {
     // Never chain crowd control on successive turns.
-    if (x.immune >= turn || x.stun || x.has('頑健')) return
+    if (x.immune >= turn || x.stun || x.has('頑健')) {
+      if (x.has('頑健')) trigger(x, '頑健')
+      return
+    }
     x.stun = true
     x.immune = turn + 1
     effects.push('行動封印')
   }
   function damage(a, b, n, why, leech = 0, explosion = false) {
     if (!live(b)) return
+    if (why === '反撃') trigger(a, a.guard && a.has('盾の極意') ? '盾の極意' : '反撃')
+    if (['死亡爆発', '茨の鎧', '魔法追撃', '彗星'].includes(why)) trigger(a, why)
+    if (why === '毒') trigger(a, '毒刃')
     const taken = Math.min(b.life, minimum(n))
     b.life -= taken
     if (live(a) && leech > 0) heal(a, taken * leech)
@@ -239,16 +255,19 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
     for (const x of friends(b))
       if (x.has('弔いの誓い')) {
         boost(x, 0.5)
+        trigger(x, '弔いの誓い')
         log(x, x, '弔いの誓い　全能力上昇')
       }
     if (a.has('魔王の器')) {
       boost(a, 0.4)
+      trigger(a, '魔王の器')
       log(a, a, '魔王の器　全能力上昇')
     }
     if (a.has('捕食者')) {
       const skill = pick([...b.skills].filter((k) => !a.has(k)))
       if (skill) {
         acquire(a, skill)
+        trigger(a, '捕食者')
         log(a, b, '捕食者　' + skill + 'を吸収')
       }
     }
@@ -278,30 +297,55 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       const shield = friends(b).find((x) => x !== b && x.has('身代わり') && x.protectedTurn !== turn)
       if (shield) {
         b = shield
+        trigger(b, '身代わり')
         b.protectedTurn = turn
         effects.push('身代わり')
         ratio *= 0.5
       }
     }
+    if (magic && a.has('虚無')) trigger(a, '虚無')
     if (!(magic && a.has('虚無'))) {
       if (consume(b, '絶対領域', 2)) return log(a, b, '絶対領域　無効')
       if (b.has('月の加護') && turn % 2 === 0 && b.lunar !== turn) {
         b.lunar = turn
+        trigger(b, '月の加護')
         return log(a, b, '月の加護　無効')
       }
-      if (b.has('幻影') && chance(0.25)) return log(a, b, '幻影　無効')
+      if (b.has('幻影') && chance(0.25)) {
+        trigger(b, '幻影')
+        return log(a, b, '幻影　無効')
+      }
       if (b.has('守護神') && b.barrier !== turn) {
         b.barrier = turn
         friends(b).forEach((y) => heal(y, y.hp * 0.12))
+        trigger(b, '守護神')
         return log(b, b, '守護神　味方全員を回復')
       }
     }
     const dodge = clamp(0.04 + ((speed(b) - speed(a)) * 0.12) / (speed(a) + 1), 0.22) + (b.has('回避術') ? 0.15 : 0)
     if ((magic || skill) && !a.has('必中') && chance(dodge)) {
+      if (b.has('回避術')) trigger(b, '回避術')
       if (consume(b, '刹那', 3)) b.spd *= 1.3
       return log(a, b, '回避！')
     }
+    if ((magic || skill) && a.has('必中')) trigger(a, '必中')
     const multiply = (k, v) => {
+      if (k === '会心') {
+        if (weak && a.has('弱点看破')) trigger(a, '弱点看破')
+        else {
+          if (a.has('会心率50%')) trigger(a, '会心率50%')
+          if (aura('火炎陣', '火')) trigger(a, '火炎陣')
+        }
+      } else if (k === '守りの旗')
+        trigger(
+          friends(b).find((y) => y !== b && y.has(k)),
+          k,
+        )
+      else if (k === '半減') trigger(b, '被ダメージ半減')
+      else if (k === '隙') trigger(b, '捨て身')
+      else if (k === '背水' && v > 1) trigger(a, '背水の陣')
+      else if (['対魔障壁', '死守', '風の盾', '鉄壁'].includes(k)) trigger(b, k)
+      else if (a.has(k)) trigger(a, k)
       effects.push(k)
       ratio *= v
     }
@@ -343,6 +387,11 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
     if (friends(b).some((x) => x !== b && x.has('守りの旗'))) multiply('守りの旗', 0.8)
     if (b.has('鉄壁')) multiply('鉄壁', 0.85)
     if (b.guard && !a.has('防御無視')) multiply('防御', 0.35)
+    if (magic && a.has('転換術') && a.atk * 0.9 > a.mag) trigger(a, '転換術')
+    if (skill && a.has('魔剣')) trigger(a, '魔剣')
+    if (!magic && a.has('鋼の拳')) trigger(a, '鋼の拳')
+    if (aura('疾風陣', '風')) trigger(a, '疾風陣')
+    if (a.has('防御無視')) trigger(a, '防御無視')
     const mag = a.has('転換術') ? Math.max(a.atk * 0.9, a.mag) : a.mag
     let stat = magic ? mag : a.atk * (a.fear ? 0.8 : 1)
     if (skill && a.has('魔剣')) stat += a.mag * 0.7
@@ -355,16 +404,21 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
     let n = raw * ratio * (0.9 + rng() * 0.2)
     if (skill && a.has('地裂斬')) {
       n += b.hp * 0.35
+      trigger(a, '地裂斬')
       effects.push('地裂斬')
     }
     if (magic && !a.has('虚無') && consume(b, '魔法反射')) return damage(b, a, n, '魔法反射')
     if (a.has('処刑人') && b.life > n && b.life - n <= b.hp * 0.15) {
       n = b.life
+      trigger(a, '処刑人')
       effects.push('処刑人')
     }
+    if (a.has('毒刃') && b.has('頑健')) trigger(b, '頑健')
     if (a.has('毒刃') && !b.has('頑健') && chance(0.35)) {
+      trigger(a, '毒刃')
       if (b.has('毒消し')) {
         heal(b, b.hp * 0.1)
+        trigger(b, '毒消し')
         effects.push('毒消し')
       } else {
         b.poison = 2
@@ -379,18 +433,28 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       effects.push('鎧砕き')
     }
     if (consume(b, '鍛錬', 5)) b.def *= 1.2
-    if (b.has('威嚇')) a.fear = true
+    if (b.has('威嚇')) {
+      trigger(b, '威嚇')
+      a.fear = true
+    }
     if (consume(b, '凍てつく鎧')) {
       effects.push('凍てつく鎧')
       bind(a, effects)
     }
     if (magic) {
-      if (consume(a, '拘束術') || (a.has('雷撃') && chance(0.25))) bind(b, effects)
+      if (consume(a, '拘束術')) bind(b, effects)
+      else if (a.has('雷撃') && chance(0.25)) {
+        trigger(a, '雷撃')
+        bind(b, effects)
+      }
       if (consume(a, '吸魔', 3)) {
         a.mag += b.mag * 0.1
         b.mag *= 0.9
         effects.push('吸魔')
       }
+      if (aura('流水陣', '水') && friends(a).some((y) => y.life < y.hp && y.curse < turn)) trigger(a, '流水陣')
+      if (aura('光輝陣', '光') && friends(a).some((y) => y.poison)) trigger(a, '光輝陣')
+      if (aura('暗黒陣', '闇')) trigger(a, '暗黒陣')
       if (aura('流水陣', '水')) friends(a).forEach((y) => heal(y, 0.05 * y.hp))
       if (aura('光輝陣', '光'))
         friends(a).forEach((y) => {
@@ -402,6 +466,7 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       }
       if (a.has('沈黙')) {
         b.silence = turn + 1
+        trigger(a, '沈黙')
         effects.push('沈黙')
       }
       if (consume(a, '呪詛')) {
@@ -413,7 +478,11 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
         effects.push('鈍化')
       }
     }
-    if (a.has('吸血')) effects.push('吸血')
+    if (a.has('吸血')) {
+      if (a.life < a.hp && a.curse < turn) trigger(a, '吸血')
+      effects.push('吸血')
+    }
+    if (a.has('闘志') && a.power < (a.has('限界突破') ? 6 : 3)) trigger(a, '闘志')
     b.hits++
     const before = b.life
     damage(a, b, n, effects.join('・'), a.has('吸血') ? 0.25 : 0)
@@ -446,6 +515,7 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       if (ally.life < ally.hp && ally.curse < turn) {
         const before = ally.life
         heal(ally, x.mag * 0.8)
+        trigger(x, '神癒')
         log(x, ally, '神癒　＋' + (ally.life - before))
       }
     }
@@ -467,16 +537,23 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
     }
     if (command === '防御') {
       const before = x.life
-      if (x.has('深呼吸')) heal(x, x.hp * 0.3)
+      if (x.has('深呼吸')) {
+        heal(x, x.hp * 0.3)
+        if (x.life > before) trigger(x, '深呼吸')
+      }
       return log(x, x, '防御の構え' + (x.life > before ? '　深呼吸 ＋' + (x.life - before) : ''))
     }
     if (x.cooldown[command] === turn || (command === '魔法' && x.silence >= turn)) command = '攻撃'
     const magic = command === '魔法',
       skill = command === '特技'
     if ((magic && !x.has('連続詠唱')) || (skill && !x.has('早業'))) x.cooldown[command] = turn + 1
+    if (magic && x.has('連続詠唱')) trigger(x, '連続詠唱')
+    if (skill && x.has('早業')) trigger(x, '早業')
+    if (bonus) trigger(x, bonus)
     if (skill) x.dance = true
     const title = bonus || (magic ? x.spell || '魔法' : skill ? x.move || '特技' : '攻撃')
     const first = aim(x)
+    if (first.has('挑発') && first.i % 3 === 0) trigger(first, '挑発')
     const targets = x.has('全体攻撃') ? [first, ...foes(x).filter((y) => y !== first)] : [first]
     const repeat = x.has('三回攻撃') ? 3 : x.has('二回攻撃') ? 2 : 1
     x.acted = turn
@@ -485,6 +562,8 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
         if (!live(x) || ended()) return
         if (!live(target)) continue
         x.attacks++
+        if (i) trigger(x, repeat === 3 ? '三回攻撃' : '二回攻撃')
+        if (target !== first) trigger(x, '全体攻撃')
         const ratio = (magic ? 1.24 : skill ? 1.38 : 1) * (i ? 0.65 : 1) * (target === first ? 1 : 0.6)
         hit(x, target, magic, ratio, i ? '追撃' : target === first ? title : '全体攻撃', skill)
       }
@@ -500,12 +579,14 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
   }
   // Resolve in randomised speed order to avoid left-side tie advantages.
   for (const x of ordered()) {
+    for (const k of ['限界突破', '俊足', '奇襲']) if (x.has(k)) trigger(x, k)
     const enemy = aim(x)
     const own = friends(x)
     if (x.has('模倣')) {
       const skill = pick([...enemy.skills].filter((k) => !x.has(k)))
       if (skill) {
         acquire(x, skill)
+        trigger(x, '模倣')
         log(x, enemy, '模倣　' + skill)
       }
     }
@@ -513,18 +594,29 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       const skill = pick([...enemy.skills])
       enemy.skills.delete(skill)
       if (skill === '限界突破') enemy.power -= 0.5
+      trigger(x, '封印')
       log(x, enemy, '封印　' + skill)
     }
     if (x.has('蜘蛛の糸')) {
       bind(enemy, [])
+      trigger(x, '蜘蛛の糸')
       log(x, enemy, enemy.stun ? '蜘蛛の糸　行動封印' : '蜘蛛の糸　無効')
     }
     if (x.has('後方支援') && x.i % 3 === 2)
       own.forEach((y) => {
-        if (y !== x) boost(y, 0.1)
+        if (y !== x) {
+          trigger(x, '後方支援')
+          boost(y, 0.1)
+        }
       })
-    if (x.has('同族共鳴') && own.some((y) => y !== x && y.element === x.element)) boost(x, 0.25)
-    if (x.has('虹の祝福') && new Set(own.map((y) => y.element)).size === 3) own.forEach((y) => boost(y, 0.2))
+    if (x.has('同族共鳴') && own.some((y) => y !== x && y.element === x.element)) {
+      trigger(x, '同族共鳴')
+      boost(x, 0.25)
+    }
+    if (x.has('虹の祝福') && new Set(own.map((y) => y.element)).size === 3) {
+      trigger(x, '虹の祝福')
+      own.forEach((y) => boost(y, 0.2))
+    }
   }
   for (; turn <= turnLimit; turn++) {
     initiative = []
@@ -536,12 +628,14 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       if (turn === 3 && x.has('戦闘進化')) {
         x.element = Object.keys(beats).find((k) => beats[k] === aim(x).element) || x.element
         boost(x, 0.7)
+        trigger(x, '戦闘進化')
         log(x, x, '戦闘進化　' + x.element + '属性')
       }
       if (turn === 2 && x.has('竜神化')) {
         x.dragon = true
         boost(x, x.power)
         x.skills.add('全体攻撃')
+        trigger(x, '竜神化')
         log(x, x, '竜神化！ 全体攻撃に変化')
       }
       if (x.poison > 0) {
@@ -552,6 +646,7 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       if (live(x) && x.life < x.hp && x.curse < turn && x.has('再生')) {
         const before = x.life
         heal(x, x.hp * 0.1)
+        trigger(x, '再生')
         log(x, x, '再生　＋' + (x.life - before))
       }
       if (live(x) && turn === 3 && x.has('彗星')) {
@@ -563,6 +658,7 @@ export function fight(left, right, rng, commands = [], strategy = '先頭', othe
       }
       if (live(x) && x.has('星降り')) {
         x.attacks++
+        trigger(x, '星降り')
         hit(x, pick(foes(x)), true, 0.6 + rng(), '星降り')
         if (ended()) break
       }

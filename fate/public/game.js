@@ -1,5 +1,6 @@
 export const tuning = { base: 0.66, growth: 0.095, boss: 1.3, special: 1.08, sharedPractice: true }
 import { units, ids, ranks, pools, forms, stages } from './data.js'
+import { measure, snapshot, receipt } from './growth.js'
 import { events } from './events.js'
 import { abilities, fight } from './combat.js'
 export const strategies = ['先頭', '弱者狙い', '強敵狙い']
@@ -55,17 +56,18 @@ export function roll(pool, r, luck = 0) {
     ) || pick(names.filter(match), r)
   )
 }
-function learn(u, n) {
+function learn(u, n, awards) {
+  if (awards) awards.push({ name: n, duplicate: u.skills.includes(n) })
   if (!u.skills.includes(n)) u.skills.push(n)
   else scale(u, 1.12)
 }
-function evolve(u, f) {
+function evolve(u, f, awards) {
   const [name, skill, k, , element] = f
   ;(u.forms ??= []).push(name)
   u[k] = Math.round(u[k] * 1.35)
   u.element = element || u.element
   if (element) u.spell = ['火球', '氷雨', '風刃', '光輪', '影縫い'][[...'火水風光闇'].indexOf(element)]
-  learn(u, skill)
+  learn(u, skill, awards)
   u.id =
     {
       heroFelica: { 夜の眷属: 'darkFelica', 竜騎士: 'dragonFelica', 聖剣の勇者: 'lrFelica' },
@@ -155,7 +157,7 @@ function apply(s, fx, r, depth = 0) {
           u.skills.splice(1)
           break
         case 'skill':
-          learn(u, n)
+          learn(u, n, s.awards)
           s.reward = n
           break
         case 'draw':
@@ -165,6 +167,7 @@ function apply(s, fx, r, depth = 0) {
           evolve(
             u,
             forms.find((f) => f[0] === n),
+            s.awards,
           )
           s.reward = n
           break
@@ -183,6 +186,9 @@ export function act(s, a) {
   s.focus = a.f
   let n = a.n,
     u = s.team[a.f]
+  const before = snapshot(s)
+  s.awards = []
+  let frames
   switch (s.phase) {
     case 'pick':
       check(
@@ -192,6 +198,7 @@ export function act(s, a) {
           n.every((id) => s.candidates.includes(id)),
       )
       s.team = n.map((id) => unit(id))
+      for (const v of s.team) v.origin = measure(v)
       scene(s, r)
       break
     case 'event': {
@@ -231,6 +238,7 @@ export function act(s, a) {
       )
       s.commands = n
       let b = simulate(s)
+      frames = b.frames
       let boss = s.type === 'boss'
       s.xp += b.win ? 100 : 55
       let levels = Math.floor(s.xp / 100)
@@ -294,7 +302,7 @@ export function act(s, a) {
     case 'awake': {
       let f = allowed(s).find((f) => f[0] === n)
       check(f || n === '修行')
-      if (f) evolve(u, f)
+      if (f) evolve(u, f, s.awards)
       else tuning.sharedPractice ? s.team.forEach((x) => scale(x, 1.06)) : scale(u, 1.25)
       outcome(s, u.name + 'が新たな境地に達した。')
       s.reward = n
@@ -315,6 +323,25 @@ export function act(s, a) {
     default:
       throw Error('育成済み')
   }
+  if (s.phase === 'result') {
+    s.growth = receipt(s, before, n, frames)
+    if (before.phase === 'battle') for (const member of s.team) delete member.fresh
+    const u = s.team[s.focus]
+    for (const award of s.awards) {
+      if (award.duplicate) continue
+      u.fresh = [...new Set([...(u.fresh || []).filter((k) => u.skills.includes(k)), award.name])]
+    }
+    if (u.fresh) u.fresh = u.fresh.filter((k) => u.skills.includes(k))
+    s.log[s.log.length - 1] = (before.phase === 'event' ? events[s.event][3][n][0] + '　／　' : '') + s.note
+    if (s.reward)
+      s.log.push(
+        u.name +
+          '　' +
+          [s.reward, ...s.awards.map((x) => x.name).filter((x) => x !== s.reward)].join(' ・ ') +
+          (s.growth.duplicate ? '（重複で全能力値 +12%）' : ''),
+      )
+  } else delete s.growth
+  delete s.awards
   return s
 }
 export function auto(s, r) {
