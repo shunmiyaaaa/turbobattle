@@ -1,3 +1,4 @@
+import { entrance, reveal, clearShow, combatEffect } from './rush.js'
 import {
   start,
   act,
@@ -42,7 +43,8 @@ let s,
   playingTrack,
   muted = store.music !== 'on',
   audio = new Audio(),
-  sound = new Audio()
+  ducked = false
+const effects = new Map()
 const seed = () => crypto.getRandomValues(new Uint32Array(1))[0]
 const music = (t) => {
   track = t
@@ -50,7 +52,7 @@ const music = (t) => {
     playingTrack = t
     audio.src = 'audio/' + t + '.mp3'
     audio.loop = !['win', 'lose', 'awake'].includes(t)
-    audio.volume = 0.34
+    audio.volume = ducked ? 0.06 : 0.34
     audio.play().catch(() => {})
   }
   $('#sound').innerHTML = '<button aria-label="音楽切替">' + (muted ? '♪ ×' : '♪') + '</button>'
@@ -59,15 +61,23 @@ $('#sound').onclick = () => {
   muted = !muted
   store.music = muted ? 'off' : 'on'
   audio.pause()
+  if (muted) for (const se of effects.values()) se.pause()
   playingTrack = null
   music(track)
 }
 function fx(t) {
   if (!muted) {
-    sound.src = 'audio/' + t + '.mp3'
+    if (!effects.has(t)) effects.set(t, new Audio('audio/' + t + '.mp3'))
+    const sound = effects.get(t)
+    sound.currentTime = 0
     sound.volume = 0.42
     sound.play().catch(() => {})
   }
+}
+function duck(value) {
+  ducked = value
+  audio.volume = value ? 0.06 : 0.34
+  if (!value) for (const se of effects.values()) se.pause()
 }
 let actions = [],
   msg
@@ -102,6 +112,7 @@ function modal(name, t) {
   dlg.scrollTop = 0
 }
 function page(bg, t) {
+  clearShow()
   dlg.close()
   actions = []
   $('#sky').style.backgroundImage = 'url(art/' + bg + '.webp)'
@@ -154,6 +165,13 @@ function home() {
       '<div class="title"><h1>運命の三傑</h1><div class="crest">✦　TRINITY OF FATE　✦</div>' +
       stack([
         gold('ひとりで遊ぶ', solo),
+        button(
+          '✦　激熱演出を体験　✦',
+          () =>
+            reveal({ id: 'lrFelica', name: 'フェリカ', rank: 'EX', reward: '竜神化', demo: true }, fx, duck),
+          'sample',
+        ),
+        sub('右上の ♪ で音をオンにできます'),
         button('対戦ルーム', online),
         row([button('旅の記録', book), button('遊び方', guide)]),
       ]) +
@@ -362,6 +380,7 @@ function pick() {
   ])
 }
 async function step(n, extra = {}) {
+  const debut = s.phase === 'pick'
   const a = { n, f: focus, ...extra }
   if (room)
     try {
@@ -375,6 +394,7 @@ async function step(n, extra = {}) {
   manual = []
   order = null
   render()
+  if (debut && s?.i === 0) entrance(s.team, fx)
 }
 function render() {
   if (!s) return lobby()
@@ -436,27 +456,11 @@ function render() {
       )
     }
     if (p === 'result') {
-      const a = abilities[s.reward],
-        cut =
-          [
-            'alto',
-            'darkFelica',
-            'felica',
-            'heroFelica',
-            'kai',
-            'linea',
-            'lrFelica',
-            'mirei',
-            'noah',
-          ].includes(u.id) &&
-          s.reward &&
-          (!a || ['UR', 'EX', 'LR'].includes(a.rank))
-      if (s.reward) fx(a ? 'draw' : 'awake')
+      const a = abilities[s.reward]
       return (
         top +
         portrait(u.id) +
         (s.reward ? '<div class="halo"></div>' : '') +
-        (cut ? '<img class="cut" src="art/cut-' + u.id + '.webp">' : '') +
         stack([
           box(
             '<div class="center">' +
@@ -517,6 +521,10 @@ function render() {
       ])
     )
   })
+  if (p === 'result' && s.reward) {
+    const rank = abilities[s.reward]?.rank || (s.reward === '修行' ? 'R' : '覚醒')
+    reveal({ id: u.id, name: u.name, rank, reward: s.reward, variant: s.step + focus + s.i }, fx, duck)
+  }
 }
 const bar = (u, i) =>
   '<div class="fighter" id="a' +
@@ -568,12 +576,14 @@ let playback
 function play(frames, t, end) {
   playing = true
   let i = 0,
+    cuts = 0,
     delay =
       s?.phase === 'battle' && s.type === 'battle' && !cmd.length
         ? Math.max(400, Math.min(760, Math.max(10000 / frames.length, Math.min(570, 25000 / frames.length))))
         : 570
   const stop = () => {
     clearTimeout(playback)
+    clearShow()
     if (frames.length) frame(frames.at(-1), t)
     playing = false
     end()
@@ -581,9 +591,12 @@ function play(frames, t, end) {
   $('#controls').innerHTML = row([button('高速', () => (delay = 125)), button('スキップ', stop)])
   function tick() {
     if (i === frames.length) return stop()
-    frame(frames[i++], t)
-    fx('hit')
-    playback = setTimeout(tick, delay)
+    const f = frames[i++]
+    frame(f, t)
+    const cut = combatEffect(f, t, fx, delay > 150 && cuts < 2)
+    if (cut) cuts++
+    else fx('hit')
+    playback = setTimeout(tick, cut ? 810 : delay)
   }
   tick()
 }
